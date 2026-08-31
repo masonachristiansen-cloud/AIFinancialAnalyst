@@ -1,0 +1,66 @@
+# Publishes the site to GitHub Pages.
+#
+# Pages is static hosting: there is no server, so there is nowhere to keep an
+# Anthropic API key. This build therefore ships in bring-your-own-key mode —
+# each visitor enters their own key, which stays in their browser and goes only
+# to Anthropic. It costs the repository owner nothing to run.
+#
+# To have visitors use YOUR key instead, deploy the backend (Vercel, Netlify,
+# Cloudflare) rather than Pages, and set spend limits — see the README.
+#
+# One-time setup: Settings -> Pages -> Build and deployment -> Source:
+# "GitHub Actions".
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Never let two deploys race; queue instead, and let a run in progress finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run lint
+
+      - name: Build
+        env:
+          # A project site is served from /<repo>/, so assets need that prefix.
+          BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_STATIC_ONLY: "1"
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
