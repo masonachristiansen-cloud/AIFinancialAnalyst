@@ -20,6 +20,11 @@ import { parseLooseJSON } from "../../shared/json.js";
 
 const ENDPOINT = "https://api.anthropic.com/v1/messages";
 const API_ROUTE = "/api/analyze";
+
+// Builds for a host with no backend (GitHub Pages) set VITE_STATIC_ONLY, so the
+// app goes straight to the visitor's own key instead of spending a round trip
+// discovering that /api/analyze is a 404 page on every single call.
+export const STATIC_ONLY = import.meta.env?.VITE_STATIC_ONLY === "1";
 const MODEL = "claude-opus-5";
 const WEB_SEARCH = { type: "web_search_20260209", name: "web_search", max_uses: 4 };
 
@@ -191,7 +196,7 @@ export async function run(name, payload = {}, { timeoutMs = 120000 } = {}) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
 
   try {
-    const direct = settings.preferDirect && settings.userKey;
+    const direct = STATIC_ONLY || (settings.preferDirect && settings.userKey);
 
     if (!direct && serverAvailable !== false) {
       try {
@@ -201,9 +206,18 @@ export async function run(name, payload = {}, { timeoutMs = 120000 } = {}) {
         return out;
       } catch (err) {
         if (err.name === "AbortError") throw timeoutError(timeoutMs);
-        if (!err.retryable || !settings.userKey) {
+        if (!err.retryable) {
           logDiag({ ok: false, stage: "server", message: err.message });
           throw err;
+        }
+        if (!settings.userKey) {
+          // Recoverable, but only by a key we do not have. Say what would fix
+          // it rather than reporting the bare transport failure.
+          serverAvailable = err.status === 404 ? false : serverAvailable;
+          logDiag({ ok: false, stage: "server", message: err.message });
+          throw new TransportError(`${err.message} Add your own Anthropic API key to run the analysis from this browser.`, {
+            status: err.status,
+          });
         }
         // The backend cannot serve this, but the visitor has their own key.
         serverAvailable = false;

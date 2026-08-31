@@ -1,4 +1,5 @@
 import { runTask } from "./_core.mjs";
+import { checkLimits, recordUsage, snapshot } from "./_limits.mjs";
 
 /**
  * POST /api/analyze  ->  { task, payload }  ->  { data, searched, model }
@@ -6,33 +7,9 @@ import { runTask } from "./_core.mjs";
  * The only route the browser talks to. The API key lives here and is never
  * sent to the client; the client can only name a task from the shared
  * catalogue, so this is not a general-purpose Claude proxy.
+ *
+ * Limits live in _limits.mjs and are checked before anything reaches Claude.
  */
-
-const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = Number(process.env.RATE_LIMIT_PER_MINUTE || 20);
-
-// Per-instance, in-memory. Enough to stop a single browser hammering the key;
-// see the README for what to use when the deployment scales past one instance.
-const hits = new Map();
-
-function rateLimited(ip) {
-  const now = Date.now();
-  const fresh = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (fresh.length >= MAX_PER_WINDOW) {
-    hits.set(ip, fresh);
-    return true;
-  }
-  fresh.push(now);
-  hits.set(ip, fresh);
-
-  // Opportunistic sweep so the map cannot grow without bound.
-  if (hits.size > 5000) {
-    for (const [k, v] of hits) {
-      if (!v.some((t) => now - t < WINDOW_MS)) hits.delete(k);
-    }
-  }
-  return false;
-}
 
 const clientIp = (req) =>
   String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
@@ -48,10 +25,10 @@ export default async function handler(req, res) {
   // This route never accepts a caller-supplied API key. A visitor using their
   // own key calls Anthropic directly from the browser instead, so their key is
   // never seen by this server or its logs.
-  if (rateLimited(clientIp(req))) {
-    return res
-      .status(429)
-      .json({ error: "This demo is rate limited. Wait a minute, or add your own API key in the app." });
+  const gate = checkLimits(clientIp(req));
+  if (!gate.ok) {
+    setBudgetHeaders(res);
+    return res.status(gate.status).json({ error: gate.message });
   }
 
   const body = typeof req.body === "string" ? safeParse(req.body) : req.body;
@@ -66,12 +43,25 @@ export default async function handler(req, res) {
 
   try {
     const result = await runTask({ task, payload });
-    return res.status(200).json(result);
+    recordUsage(result.usage, result.model);
+    setBudgetHeaders(res);
+    // usage is charged above; it is not the browser's business.
+    const { usage: _usage, ...safe } = result;
+    return res.status(200).json(safe);
   } catch (err) {
     const status = err?.status && err.status >= 400 && err.status < 600 ? err.status : 502;
+    setBudgetHeaders(res);
     // Never echo the key or the raw upstream body back to the browser.
     return res.status(status).json({ error: publicMessage(err, status) });
   }
+}
+
+/** Lets you watch the day's spend from the browser's network tab. */
+function setBudgetHeaders(res) {
+  const s = snapshot();
+  res.setHeader("X-Budget-Spent-Usd", String(s.spentUsd));
+  res.setHeader("X-Budget-Limit-Usd", String(s.budgetUsdPerDay));
+  res.setHeader("X-Requests-Today", `${s.requests}/${s.requestsPerDay}`);
 }
 
 function safeParse(s) {

@@ -35,6 +35,11 @@ export default [
       globals: { ...globals.node, ...globals.browser },
       parserOptions: { sourceType: "module" },
     },
-    rules: { ...js.configs.recommended.rules },
+    rules: {
+      ...js.configs.recommended.rules,
+      // `const { usage: _usage, ...safe } = result` is how a field is dropped
+      // from an object before it is serialised; that is not an unused variable.
+      "no-unused-vars": ["error", { ignoreRestSiblings: true, argsIgnorePattern: "^_" }],
+    },
   },
 ];

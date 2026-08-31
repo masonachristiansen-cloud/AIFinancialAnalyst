@@ -5,7 +5,7 @@ import {
   Shield, Compass, RefreshCw, Layers, Share2, KeyRound, Link2
 } from "lucide-react";
 
-import { run, onDiag, testConnection, configure } from "./lib/claude.js";
+import { run, onDiag, testConnection, configure, STATIC_ONLY } from "./lib/claude.js";
 import {
   loadState, saveState, loadSettings, saveSettings,
   copyShareLink, clearHash,
@@ -442,19 +442,29 @@ function PortfolioApp() {
 
   // fetched at load so every row is already labelled when the page is reached
   useEffect(() => {
+    if (STATIC_ONLY && !settings.userKey) return;
     const missing = holdings.filter((t) => !verdictRef.current.has(t));
     if (!missing.length) return;
     missing.forEach((t) => verdictRef.current.add(t));
     loadVerdicts(missing);
-  }, [holdings, loadVerdicts]);
+  }, [holdings, settings.userKey, loadVerdicts]);
 
   /* ---------- page-level research loads on mount; per-stock notes do not,
-     they are fetched the first time a card is opened ---------- */
+     they are fetched the first time a card is opened ----------
+     On a static host there is no server key, so nothing can succeed until the
+     visitor supplies one. Ask first rather than firing three calls that are
+     certain to fail. */
+  const needsOwnKey = STATIC_ONLY && !settings.userKey;
+
   useEffect(() => {
+    if (needsOwnKey) {
+      setSheet((s) => s || { mode: "key", userKey: "", preferDirect: false });
+      return;
+    }
     loadProfile();
     loadRead();
     loadSuggestions();
-  }, [loadProfile, loadRead, loadSuggestions]);
+  }, [needsOwnKey, loadProfile, loadRead, loadSuggestions]);
 
   /* ---------- a share link pasted into an already-open tab ----------
      Navigating to a URL that differs only by its fragment does not reload the
@@ -1294,8 +1304,9 @@ function PortfolioApp() {
             {sheet.mode === "key" ? (
               <>
                 <p className="text-sm leading-relaxed mb-3" style={{ color: C.muted }}>
-                  This site normally runs on the key held by whoever deployed it. Add your own to keep working
-                  when that key is rate limited, or to run the app on hosting with no backend at all.
+                  {STATIC_ONLY
+                    ? "This site is hosted as static files, so there is no server to hold an API key. Add your own to run the analysis — it is the only way this copy can reach Claude."
+                    : "This site normally runs on the key held by whoever deployed it. Add your own to keep working when that key is rate limited or its daily budget is spent."}
                 </p>
                 <p className="text-xs leading-relaxed mb-4" style={{ color: C.muted }}>
                   A key you enter is kept in this browser and sent only to Anthropic. Anyone with access to this
@@ -1307,13 +1318,15 @@ function PortfolioApp() {
                   className="w-full rounded-xl px-3 py-2.5 bg-transparent outline-none text-sm"
                   style={{ ...mono, color: C.text, border: `1px solid ${C.rule}` }} />
 
-                <label className="flex items-center gap-2.5 mt-3 cursor-pointer">
-                  <input type="checkbox" checked={sheet.preferDirect}
-                    onChange={(e) => setSheet({ ...sheet, preferDirect: e.target.checked })} />
-                  <span className="text-xs" style={{ color: C.muted }}>
-                    Always use my key, even when the server has one
-                  </span>
-                </label>
+                {!STATIC_ONLY && (
+                  <label className="flex items-center gap-2.5 mt-3 cursor-pointer">
+                    <input type="checkbox" checked={sheet.preferDirect}
+                      onChange={(e) => setSheet({ ...sheet, preferDirect: e.target.checked })} />
+                    <span className="text-xs" style={{ color: C.muted }}>
+                      Always use my key, even when the server has one
+                    </span>
+                  </label>
+                )}
 
                 <div className="flex gap-2.5 mt-5">
                   {settings.userKey && (

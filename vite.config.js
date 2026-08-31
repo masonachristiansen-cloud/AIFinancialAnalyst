@@ -13,7 +13,13 @@ const proxy = {
   },
 };
 
+// GitHub Pages serves a project site from /<repo>/, so assets need that prefix.
+// Hosts that serve from the domain root (Vercel, Netlify, Cloudflare) want "/".
+// The Pages workflow sets BASE_PATH; everything else gets the default.
+const base = process.env.BASE_PATH || "/";
+
 export default defineConfig({
+  base,
   plugins: [react(), tailwindcss()],
   server: { proxy },
   preview: { proxy },
